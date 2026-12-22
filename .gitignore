@@ -1,0 +1,24 @@
+# colcon / build artifacts
+build/
+install/
+log/
+devel/
+.catmarker
+
+# ROS / bridge logs
+ros_logs/
+*.log
+
+# AF_UNIX datagram socket used between the two bridge processes
+*.sock
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
