@@ -30,6 +30,12 @@ int64_t steady_now_ns() noexcept
     std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+int64_t system_now_ns() noexcept
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
 rclcpp::QoS make_qos(const std::string & reliability, int64_t depth)
 {
   if (depth < 1) {
@@ -94,7 +100,8 @@ public:
         std::string("bind(") + socket_path_ + ") failed: " + std::strerror(errno));
     }
 
-    samples_ns_.reserve(1024);
+    samples_ns_.reserve(8192);
+    stamp_age_ns_.reserve(8192);
     rx_thread_ = std::thread([this]() { receive_loop(); });
 
     RCLCPP_INFO(
@@ -192,27 +199,41 @@ private:
 
       if (stats_period_sec_ > 0.0) {
         const int64_t now_ns = steady_now_ns();
-        if (samples_ns_.size() < 4096) {
+        const int64_t wall_ns = system_now_ns();
+        const int64_t pkt_stamp_ns =
+          static_cast<int64_t>(pkt.stamp_sec) * 1000000000LL +
+          static_cast<int64_t>(pkt.stamp_nanosec);
+        if (samples_ns_.size() < 8192) {
           samples_ns_.push_back(now_ns - pkt.rx_mono_ns);
+          stamp_age_ns_.push_back(wall_ns - pkt_stamp_ns);
         }
         ++window_count;
         const double elapsed_sec = static_cast<double>(now_ns - window_start_ns) * 1e-9;
         if (elapsed_sec >= stats_period_sec_ && !samples_ns_.empty()) {
           std::sort(samples_ns_.begin(), samples_ns_.end());
+          std::sort(stamp_age_ns_.begin(), stamp_age_ns_.end());
           const std::size_t count = samples_ns_.size();
           const double p50_us =
             static_cast<double>(samples_ns_[(count - 1) * 50 / 100]) * 1e-3;
           const double p99_us =
             static_cast<double>(samples_ns_[(count - 1) * 99 / 100]) * 1e-3;
           const double max_us = static_cast<double>(samples_ns_.back()) * 1e-3;
+          const double age_p50_ms =
+            static_cast<double>(stamp_age_ns_[(count - 1) * 50 / 100]) * 1e-6;
+          const double age_p99_ms =
+            static_cast<double>(stamp_age_ns_[(count - 1) * 99 / 100]) * 1e-6;
+          const double age_max_ms = static_cast<double>(stamp_age_ns_.back()) * 1e-6;
           const double hz = static_cast<double>(window_count) / elapsed_sec;
 
           RCLCPP_INFO(
             this->get_logger(),
-            "rate=%.1f Hz | bridge hop p50=%.1f us p99=%.1f us max=%.1f us | seq_gaps=%lu",
-            hz, p50_us, p99_us, max_us, static_cast<unsigned long>(seq_gaps));
+            "rate=%.1f Hz | bridge hop p50=%.1f us p99=%.1f us max=%.1f us | "
+            "stamp_age p50=%.2f ms p99=%.2f ms max=%.2f ms | seq_gaps=%lu",
+            hz, p50_us, p99_us, max_us, age_p50_ms, age_p99_ms, age_max_ms,
+            static_cast<unsigned long>(seq_gaps));
 
           samples_ns_.clear();
+          stamp_age_ns_.clear();
           window_start_ns = now_ns;
           window_count = 0;
           seq_gaps = 0;
@@ -228,6 +249,7 @@ private:
   olive_bridge::UniqueFd fd_;
   std::atomic<bool> running_{true};
   std::vector<int64_t> samples_ns_;
+  std::vector<int64_t> stamp_age_ns_;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr pub_;
   std::thread rx_thread_;
 };

@@ -99,6 +99,10 @@ ZENOH_DOMAIN_ID=201 \
 | `FRAME_ID_OVERRIDE` | *(empty)* | Force `header.frame_id` |
 | `STATS_PERIOD_SEC` | `5.0` | Stats logging period (`0` disables) |
 | `CPU_PIN` | *(empty)* | `taskset` CPU list applied to both processes |
+| `PUBLISH_RATE` | `200` | Olive IMU output rate in Hz (`1..1000`; e.g., `1000` for debugging) |
+| `CONFIGURE_OLIVE` | `true` | Apply `PUBLISH_RATE` to `OLIVE_IMU_NODE` over DDS at startup |
+| `DISABLE_OLIVE_FILTERS` | `true` | Zero Olive software low-pass/EMA/smoothing/deadband parameters at startup |
+| `OLIVE_IMU_NODE` | `/olive_olixSense_id001_imu` | Target Olive ROS 2 node name for parameter configuration |
 
 ### Node parameters
 
@@ -127,13 +131,15 @@ heap allocation in the hot path.
 
 - **`RESTAMP`** — set to `true` only when the IMU's clock is *not*
   time-synchronised (e.g. its NTP is broken and its stamps are stale). When the
-  IMU clock is correct, leave it `false` so the original sensor timestamp is
-  preserved end-to-end.
+  IMU clock is NTP-synced to the robot host, leave it `false` so the original
+  sensor timestamp is preserved end-to-end (restamping hides real transport
+  latency rather than removing clock skew).
 - **QoS** — the DDS subscription defaults to `best_effort` (matching the IMU)
   and the Zenoh publisher to `reliable`. Adjust with `RX_RELIABILITY` /
   `TX_RELIABILITY`.
-- **Stats** — the TX node logs `rate`, bridge-hop `p50/p99/max` (µs), and
-  `seq_gaps` every `STATS_PERIOD_SEC`.
+- **Stats** — the TX node logs `rate`, bridge-hop `p50/p99/max` (µs),
+  `stamp_age` (`wall_now - header.stamp`, ms), and `seq_gaps` every
+  `STATS_PERIOD_SEC`.
 
 ## License
 

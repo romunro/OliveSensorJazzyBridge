@@ -16,8 +16,47 @@ RESTAMP="${RESTAMP:-false}"
 FRAME_ID_OVERRIDE="${FRAME_ID_OVERRIDE:-}"
 STATS_PERIOD_SEC="${STATS_PERIOD_SEC:-5.0}"
 CPU_PIN="${CPU_PIN:-}"
+PUBLISH_RATE="${PUBLISH_RATE:-200}"
+CONFIGURE_OLIVE="${CONFIGURE_OLIVE:-true}"
+DISABLE_OLIVE_FILTERS="${DISABLE_OLIVE_FILTERS:-true}"
+OLIVE_IMU_NODE="${OLIVE_IMU_NODE:-/olive_olixSense_id001_imu}"
+
+if ! [[ "$PUBLISH_RATE" =~ ^[0-9]+$ ]] || (( PUBLISH_RATE < 1 || PUBLISH_RATE > 1000 )); then
+  echo "Error: PUBLISH_RATE must be an integer in [1, 1000], got '${PUBLISH_RATE}'" >&2
+  exit 1
+fi
 
 mkdir -p "$ROS_LOG_DIR"
+
+dds_env=(
+  env
+  -u ZENOH_SESSION_CONFIG_URI
+  -u ZENOH_ROUTER_CONFIG_URI
+  -u ZENOH_ROUTER_CHECK_ATTEMPTS
+  RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+  ROS_DOMAIN_ID="$DDS_DOMAIN_ID"
+  ROS_LOCALHOST_ONLY=0
+  ROS_LOG_DIR="$ROS_LOG_DIR"
+)
+
+if [[ "$CONFIGURE_OLIVE" == "true" ]]; then
+  echo "Configuring Olive IMU node '${OLIVE_IMU_NODE}' on DDS domain ${DDS_DOMAIN_ID}: publish_rate=${PUBLISH_RATE} Hz"
+  "${dds_env[@]}" ros2 param set "$OLIVE_IMU_NODE" publish_rate "$PUBLISH_RATE" || \
+    echo "Warning: failed to set publish_rate=${PUBLISH_RATE} on ${OLIVE_IMU_NODE}" >&2
+  if [[ "$DISABLE_OLIVE_FILTERS" == "true" ]]; then
+    for param in \
+      acc_cutoff_frequency \
+      gyro_cutoff_frequency \
+      acc_ema_gain \
+      gyro_ema_gain \
+      gyro_zero_cutoff_threshold \
+      linear_acc_zero_cutoff_threshold \
+      orientation_smoothing_time_constant_sec; do
+      "${dds_env[@]}" ros2 param set "$OLIVE_IMU_NODE" "$param" 0.0 || \
+        echo "Warning: failed to set ${param}=0.0 on ${OLIVE_IMU_NODE}" >&2
+    done
+  fi
+fi
 
 pin_cmd=()
 if [[ -n "$CPU_PIN" ]]; then
@@ -76,14 +115,7 @@ if [[ ! -S "$SOCKET_PATH" ]]; then
   exit 1
 fi
 
-env \
-  -u ZENOH_SESSION_CONFIG_URI \
-  -u ZENOH_ROUTER_CONFIG_URI \
-  -u ZENOH_ROUTER_CHECK_ATTEMPTS \
-  RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
-  ROS_DOMAIN_ID="$DDS_DOMAIN_ID" \
-  ROS_LOCALHOST_ONLY=0 \
-  ROS_LOG_DIR="$ROS_LOG_DIR" \
+"${dds_env[@]}" \
   "${pin_cmd[@]}" "${SCRIPT_DIR}/imu_dds_rx" "${rx_args[@]}" &
 RX_PID=$!
 
