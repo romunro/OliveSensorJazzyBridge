@@ -149,17 +149,19 @@ files plus a `metadata.json` summary, recording both `CLOCK_REALTIME`
 (`rx_wall_ns`, NTP-aligned) and `CLOCK_MONOTONIC` (`rx_mono_ns`) per sample.
 
 ```bash
+# All three sensors at 1 kHz (when mc_rtc is NOT running):
+# 1) Build & start the read-only LeftHandForceSensor forwarder (on the robot PC hosting shm_iob)
+make build-lh-ft
+./bin/lh_ft_shm_udp --check                          # verify shm_iob size & sensorId 3
+./bin/lh_ft_shm_udp --dest 127.0.0.1:50002           # use logger's IP if remote
+
+# 2) Start the multi-sensor logger
+RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=10 \
+  python3 scripts/log_sensors.py --bertec-mode serial --bertec-port /dev/ttyUSB0 --lh-mode udp --format npz
+
 # Olive IMU (1 kHz over DDS) + Bertec (1 kHz UDP while mc_rtc runs)
 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=10 \
   python3 scripts/log_sensors.py --bertec-mode udp --format csv
-
-# Standalone (when mc_rtc is not holding /dev/ttyUSB0)
-RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=10 \
-  python3 scripts/log_sensors.py --bertec-mode serial --bertec-port /dev/ttyUSB0
-
-# With 1 kHz LeftHandForceSensor forwarded from shm_iob over UDP
-RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=10 \
-  python3 scripts/log_sensors.py --bertec-mode udp --lh-mode udp --format npz
 ```
 
 ### HRP-5P `LeftHandForceSensor` definition (`isri-aist/hrp5p-iob`)

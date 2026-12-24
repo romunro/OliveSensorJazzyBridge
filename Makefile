@@ -14,20 +14,25 @@ OLIVE_IMU_NODE ?= /olive_olixSense_id001_imu
 
 LAUNCHER := $(BASE_DIR)/install/olive_imu_bridge/lib/olive_imu_bridge/run_olive_imu_bridge.sh
 
-.PHONY: help build run run-200 run-1000 clean
+.PHONY: help build build-lh-ft run run-200 run-1000 clean
 
 help:
 	@echo "Targets:"
-	@echo "  make build      Build olive_imu_bridge in this workspace (isolated from mc_rtc)"
-	@echo "  make run        Launch bridge (PUBLISH_RATE=$(PUBLISH_RATE), CPU_PIN='$(CPU_PIN)', RESTAMP=$(RESTAMP))"
-	@echo "  make run-200    Launch bridge at 200 Hz (standard)"
-	@echo "  make run-1000   Launch bridge at 1000 Hz (debug)"
-	@echo "  make clean      Remove local build/, install/, log/ directories"
+	@echo "  make build       Build olive_imu_bridge in this workspace (isolated from mc_rtc)"
+	@echo "  make build-lh-ft Build standalone read-only shm_iob -> UDP forwarder (lh_ft_shm_udp)"
+	@echo "  make run         Launch bridge (PUBLISH_RATE=$(PUBLISH_RATE), CPU_PIN='$(CPU_PIN)', RESTAMP=$(RESTAMP))"
+	@echo "  make run-200     Launch bridge at 200 Hz (standard)"
+	@echo "  make run-1000    Launch bridge at 1000 Hz (debug)"
+	@echo "  make clean       Remove local build/, install/, log/ directories"
 
 build:
 	set -e; \
 	source "$(ROS_SETUP)"; \
 	colcon build --packages-select olive_imu_bridge --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+build-lh-ft:
+	mkdir -p "$(BASE_DIR)/bin"
+	g++ -O2 -std=c++17 -pthread -Wall -Wextra -o "$(BASE_DIR)/bin/lh_ft_shm_udp" "$(BASE_DIR)/src/lh_ft_shm_udp/lh_ft_shm_udp.cpp"
 
 run:
 	@if [ ! -f "$(LAUNCHER)" ]; then \

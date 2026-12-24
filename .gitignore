@@ -1,4 +1,5 @@
 # colcon / build artifacts
+bin/
 build/
 install/
 log/
