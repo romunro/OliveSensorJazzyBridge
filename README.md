@@ -141,6 +141,46 @@ heap allocation in the hot path.
   `stamp_age` (`wall_now - header.stamp`, ms), and `seq_gaps` every
   `STATS_PERIOD_SEC`.
 
+## Multi-sensor logger (`scripts/log_sensors.py`)
+
+`scripts/log_sensors.py` logs the Olive IMU, Bertec AM6817 force plate, and
+HRP-5P `LeftHandForceSensor` concurrently into CSV (default) or compressed NPZ
+files plus a `metadata.json` summary, recording both `CLOCK_REALTIME`
+(`rx_wall_ns`, NTP-aligned) and `CLOCK_MONOTONIC` (`rx_mono_ns`) per sample.
+
+```bash
+# Olive IMU (1 kHz over DDS) + Bertec (1 kHz UDP while mc_rtc runs)
+RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=10 \
+  python3 scripts/log_sensors.py --bertec-mode udp --format csv
+
+# Standalone (when mc_rtc is not holding /dev/ttyUSB0)
+RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=10 \
+  python3 scripts/log_sensors.py --bertec-mode serial --bertec-port /dev/ttyUSB0
+
+# With 1 kHz LeftHandForceSensor forwarded from shm_iob over UDP
+RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=10 \
+  python3 scripts/log_sensors.py --bertec-mode udp --lh-mode udp --format npz
+```
+
+### HRP-5P `LeftHandForceSensor` definition (`isri-aist/hrp5p-iob`)
+
+- `iob/HRP5P/HRP5P.conf`: `EcatForceSensor` `"Term LH (ATI EtherCAT F/T Sensor)"`,
+  `sensorId 3`, `IOnet.period = 0.001` (**1000 Hz**).
+- `iob/HRP5P/memmap.h`: System V shared memory `shm_iob`
+  (`ftok("/etc/hosts", 'b')`, mode `0666`), field `state.force[3][6]`, updated
+  every 1 kHz cycle in `TransListenerImpl::slaves2iob()`.
+- Because `mc_rtc` / `hrpEC` only delivers one sample per control tick (200 Hz),
+  capturing at 1000 Hz requires a small forwarder on the robot RT PC reading
+  `shm_iob->state.force[3]` and sending 64-byte UDP packets (`<QQ6d`) to
+  `--lh-udp` (default `127.0.0.1:50002`).
+
+### UDP packet formats (little-endian)
+
+- **Bertec (`--bertec-udp`, default `127.0.0.1:50001`)** — `<QQB7x6d8H` (88 B):
+  `sample_count`, `timestamp_ns`, `seq`, 7 B pad, `Fx..Mz` (`double[6]`), raw ADC (`uint16[8]`).
+- **LeftHandForceSensor (`--lh-udp`, default `127.0.0.1:50002`)** — `<QQ6d` (64 B):
+  `frame`, `timestamp_ns`, `Fx..Mz` (`double[6]`).
+
 ## License
 
 Apache-2.0 — see [`LICENSE`](LICENSE).
