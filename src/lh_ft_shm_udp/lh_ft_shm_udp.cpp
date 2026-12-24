@@ -211,7 +211,9 @@ void print_usage(const char * prog)
       << "Usage: " << prog << " [options]\n"
       << "  --dest HOST:PORT   UDP destination (default: 127.0.0.1:50002)\n"
       << "  --sensor-id N      shm_iob force sensor index 0..3 (default: 3 = LeftHandForceSensor)\n"
-      << "  --poll-us N        Poll sleep in microseconds when frame unchanged (default: 200)\n"
+      << "  --rate-hz N        Fixed-rate sampling Hz when using timer mode (default: 1000)\n"
+      << "  --on-frame         Wait for shm_iob->frame changes instead of fixed-rate timer\n"
+      << "  --poll-us N        Poll sleep in microseconds in --on-frame mode (default: 200)\n"
       << "  --stats-sec N      Stats print period in seconds, 0=off (default: 5)\n"
       << "  --check            Attach read-only, verify size, print one sample, and exit\n"
       << "  -h, --help         Show this help\n";
@@ -235,6 +237,8 @@ int main(int argc, char ** argv)
 {
   std::string dest = "127.0.0.1:50002";
   int sensor_id = 3;
+  int rate_hz = 1000;
+  bool on_frame = false;
   int poll_us = 200;
   double stats_sec = 5.0;
   bool check_only = false;
@@ -251,6 +255,10 @@ int main(int argc, char ** argv)
     {
       check_only = true;
     }
+    else if(arg == "--on-frame")
+    {
+      on_frame = true;
+    }
     else if(arg == "--dest" && i + 1 < argc)
     {
       dest = argv[++i];
@@ -258,6 +266,10 @@ int main(int argc, char ** argv)
     else if(arg == "--sensor-id" && i + 1 < argc)
     {
       sensor_id = std::atoi(argv[++i]);
+    }
+    else if(arg == "--rate-hz" && i + 1 < argc)
+    {
+      rate_hz = std::atoi(argv[++i]);
     }
     else if(arg == "--poll-us" && i + 1 < argc)
     {
@@ -278,6 +290,11 @@ int main(int argc, char ** argv)
   if(sensor_id < 0 || sensor_id >= FORCE_SENSOR_NO)
   {
     std::cerr << "Error: --sensor-id must be in [0, " << (FORCE_SENSOR_NO - 1) << "]\n";
+    return 1;
+  }
+  if(rate_hz < 1 || rate_hz > 10000)
+  {
+    std::cerr << "Error: --rate-hz must be in [1, 10000]\n";
     return 1;
   }
   if(poll_us < 10)
@@ -358,37 +375,78 @@ int main(int argc, char ** argv)
   std::signal(SIGINT, handle_signal);
   std::signal(SIGTERM, handle_signal);
 
-  std::cout << "[lh_ft_shm_udp] Forwarding shm_iob state.force[" << sensor_id << "] -> "
-            << host << ":" << port << " (64-byte <QQ6d, SHM_RDONLY, poll=" << poll_us << " us)\n"
-            << std::flush;
+  if(on_frame)
+  {
+    std::cout << "[lh_ft_shm_udp] Forwarding shm_iob state.force[" << sensor_id << "] -> "
+              << host << ":" << port << " (64-byte <QQ6d, SHM_RDONLY, mode=on-frame, poll=" << poll_us << " us)\n"
+              << std::flush;
+  }
+  else
+  {
+    std::cout << "[lh_ft_shm_udp] Forwarding shm_iob state.force[" << sensor_id << "] -> "
+              << host << ":" << port << " (64-byte <QQ6d, SHM_RDONLY, mode=timer, rate=" << rate_hz << " Hz)\n"
+              << std::flush;
+  }
 
   uint64_t last_frame = iob->frame;
+  uint64_t seq = 0;
   uint64_t sent_win = 0;
+  uint64_t changed_win = 0;
   uint64_t missed_win = 0;
   uint64_t sent_total = 0;
-  auto last_stats = std::chrono::steady_clock::now();
+  double prev_w[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  bool have_prev_w = false;
+  const auto period = std::chrono::nanoseconds(1000000000LL / rate_hz);
+  auto next_tick = std::chrono::steady_clock::now();
+  auto last_stats = next_tick;
 
   while(!g_stop.load())
   {
-    const uint64_t cur_frame = iob->frame;
-    if(cur_frame == last_frame)
+    uint64_t pkt_frame = 0;
+    if(on_frame)
     {
-      std::this_thread::sleep_for(std::chrono::microseconds(poll_us));
-      continue;
+      const uint64_t cur_frame = iob->frame;
+      if(cur_frame == last_frame)
+      {
+        std::this_thread::sleep_for(std::chrono::microseconds(poll_us));
+        continue;
+      }
+      if(cur_frame > last_frame + 1)
+      {
+        missed_win += (cur_frame - last_frame - 1);
+      }
+      last_frame = cur_frame;
+      pkt_frame = cur_frame;
     }
-
-    if(cur_frame > last_frame + 1)
+    else
     {
-      missed_win += (cur_frame - last_frame - 1);
+      next_tick += period;
+      std::this_thread::sleep_until(next_tick);
+      const auto now = std::chrono::steady_clock::now();
+      if(now > next_tick + period * 5)
+      {
+        next_tick = now;
+      }
+      pkt_frame = ++seq;
     }
-    last_frame = cur_frame;
 
     WrenchUdpPacket pkt{};
-    pkt.frame = cur_frame;
+    pkt.frame = pkt_frame;
     pkt.timestamp_ns = mono_now_ns();
+    bool changed = false;
     for(int j = 0; j < 6; ++j)
     {
       pkt.wrench[j] = iob->state.force[sensor_id][j];
+      if(!have_prev_w || pkt.wrench[j] != prev_w[j])
+      {
+        changed = true;
+      }
+      prev_w[j] = pkt.wrench[j];
+    }
+    have_prev_w = true;
+    if(changed)
+    {
+      ++changed_win;
     }
 
     (void)sendto(sock, &pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr));
@@ -402,10 +460,12 @@ int main(int argc, char ** argv)
       if(dt >= stats_sec)
       {
         const double rate = static_cast<double>(sent_win) / dt;
-        std::cout << "[lh_ft_shm_udp] rate=" << rate << " Hz | total=" << sent_total
-                  << " | missed_frames=" << missed_win << "\n"
+        const double unique_rate = static_cast<double>(changed_win) / dt;
+        std::cout << "[lh_ft_shm_udp] rate=" << rate << " Hz | unique_hz=" << unique_rate
+                  << " Hz | total=" << sent_total << " | missed_frames=" << missed_win << "\n"
                   << std::flush;
         sent_win = 0;
+        changed_win = 0;
         missed_win = 0;
         last_stats = now;
       }

@@ -622,8 +622,12 @@ def _run_ros2_node(
         )
 
     try:
+        from rclpy.executors import ExternalShutdownException
         while not stop_event.is_set() and rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=0.05)
+            try:
+                rclpy.spin_once(node, timeout_sec=0.05)
+            except ExternalShutdownException:
+                break
     finally:
         node.destroy_node()
         if rclpy.ok():

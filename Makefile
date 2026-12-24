@@ -30,9 +30,16 @@ build:
 	source "$(ROS_SETUP)"; \
 	colcon build --packages-select olive_imu_bridge --cmake-args -DCMAKE_BUILD_TYPE=Release
 
+HRP5P_MEMMAP_DIR ?= /home/torque_control/workspace/src/hrp5p-iob/iob/HRP5P
+
 build-lh-ft:
 	mkdir -p "$(BASE_DIR)/bin"
-	g++ -O2 -std=c++17 -pthread -Wall -Wextra -o "$(BASE_DIR)/bin/lh_ft_shm_udp" "$(BASE_DIR)/src/lh_ft_shm_udp/lh_ft_shm_udp.cpp"
+	if [ -f "$(HRP5P_MEMMAP_DIR)/memmap.h" ]; then \
+		echo "Building lh_ft_shm_udp against $(HRP5P_MEMMAP_DIR)/memmap.h"; \
+		g++ -O2 -std=c++17 -pthread -Wall -Wextra -DUSE_EXTERNAL_MEMMAP -I"$(HRP5P_MEMMAP_DIR)" -o "$(BASE_DIR)/bin/lh_ft_shm_udp" "$(BASE_DIR)/src/lh_ft_shm_udp/lh_ft_shm_udp.cpp"; \
+	else \
+		g++ -O2 -std=c++17 -pthread -Wall -Wextra -o "$(BASE_DIR)/bin/lh_ft_shm_udp" "$(BASE_DIR)/src/lh_ft_shm_udp/lh_ft_shm_udp.cpp"; \
+	fi
 
 run:
 	@if [ ! -f "$(LAUNCHER)" ]; then \
