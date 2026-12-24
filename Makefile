@@ -14,7 +14,7 @@ OLIVE_IMU_NODE ?= /olive_olixSense_id001_imu
 
 LAUNCHER := $(BASE_DIR)/install/olive_imu_bridge/lib/olive_imu_bridge/run_olive_imu_bridge.sh
 
-.PHONY: help build build-lh-ft run run-200 run-1000 clean
+.PHONY: help build build-lh-ft run run-200 run-1000 log-mcrtc clean
 
 help:
 	@echo "Targets:"
@@ -23,6 +23,7 @@ help:
 	@echo "  make run         Launch bridge (PUBLISH_RATE=$(PUBLISH_RATE), CPU_PIN='$(CPU_PIN)', RESTAMP=$(RESTAMP))"
 	@echo "  make run-200     Launch bridge at 200 Hz (standard)"
 	@echo "  make run-1000    Launch bridge at 1000 Hz (debug)"
+	@echo "  make log-mcrtc   Log IMU + Bertec (UDP) + LH F/T (shm_iob UDP) pinned to LOG_CPU_PIN=$(LOG_CPU_PIN)"
 	@echo "  make clean       Remove local build/, install/, log/ directories"
 
 build:
@@ -69,3 +70,22 @@ run-1000:
 
 clean:
 	rm -rf "$(BASE_DIR)/build" "$(BASE_DIR)/install" "$(BASE_DIR)/log"
+
+LOG_FORMAT ?= npz
+LOG_CPU_PIN ?= 2
+LOG_NICE ?= 10
+BERTEC_UDP ?= 127.0.0.1:50001
+LH_UDP ?= 127.0.0.1:50002
+
+log-mcrtc:
+	@if [ ! -x "$(BASE_DIR)/bin/lh_ft_shm_udp" ]; then echo "Run 'make build-lh-ft' first." >&2; exit 1; fi
+	@set -e; \
+	source "$(ROS_SETUP)"; \
+	taskset -c "$(LOG_CPU_PIN)" nice -n "$(LOG_NICE)" "$(BASE_DIR)/bin/lh_ft_shm_udp" --dest "$(LH_UDP)" & \
+	LH_PID=$$!; \
+	trap 'kill -TERM $$LH_PID 2>/dev/null || true; wait $$LH_PID 2>/dev/null || true' INT TERM EXIT; \
+	RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID="$(DDS_DOMAIN_ID)" \
+	  taskset -c "$(LOG_CPU_PIN)" nice -n "$(LOG_NICE)" python3 "$(BASE_DIR)/scripts/log_sensors.py" \
+	  --bertec-mode udp --bertec-udp "$(BERTEC_UDP)" \
+	  --lh-mode udp --lh-udp "$(LH_UDP)" \
+	  --format "$(LOG_FORMAT)"
